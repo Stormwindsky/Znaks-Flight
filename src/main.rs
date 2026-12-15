@@ -58,10 +58,64 @@ fn load_svg_texture(path: &str, target_width: u32, target_height: u32) -> Option
     Some(Texture2D::from_image(&image))
 }
 
+fn active_pointer_positions() -> Vec<Vec2> {
+    let mut points = Vec::new();
+    let m = mouse_position();
+    points.push(vec2(m.0, m.1));
+
+    for touch in touches() {
+        points.push(vec2(touch.position.x, touch.position.y));
+    }
+    points
+}
+
+fn is_pointer_just_pressed() -> bool {
+    if is_mouse_button_pressed(MouseButton::Left) {
+        return true;
+    }
+    touches()
+        .iter()
+        .any(|t| t.phase == TouchPhase::Started)
+}
+
+fn is_pointer_held_in_rect(rect: Rect) -> bool {
+    if is_mouse_button_down(MouseButton::Left) {
+        let m = mouse_position();
+        if rect.contains(vec2(m.0, m.1)) {
+            return true;
+        }
+    }
+    for touch in touches() {
+        if matches!(touch.phase, TouchPhase::Started | TouchPhase::Stationary | TouchPhase::Moved)
+            && rect.contains(vec2(touch.position.x, touch.position.y))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_pointer_just_pressed_in_rect(rect: Rect) -> bool {
+    if is_mouse_button_pressed(MouseButton::Left) {
+        let m = mouse_position();
+        if rect.contains(vec2(m.0, m.1)) {
+            return true;
+        }
+    }
+    for touch in touches() {
+        if touch.phase == TouchPhase::Started
+            && rect.contains(vec2(touch.position.x, touch.position.y))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn draw_button(text: &str, x: f32, y: f32, width: f32, height: f32, font: Option<&Font>) -> bool {
-    let mouse_pos = mouse_position();
     let rect = Rect::new(x, y, width, height);
-    let hovered = rect.contains(vec2(mouse_pos.0, mouse_pos.1));
+    let pointers = active_pointer_positions();
+    let hovered = pointers.iter().any(|pt| rect.contains(*pt));
 
     let bg_color = if hovered { DARKBLUE } else { BLUE };
     draw_rectangle(x, y, width, height, bg_color);
@@ -81,7 +135,7 @@ fn draw_button(text: &str, x: f32, y: f32, width: f32, height: f32, font: Option
         text_params,
     );
 
-    hovered && is_mouse_button_pressed(MouseButton::Left)
+    is_pointer_just_pressed_in_rect(rect)
 }
 
 #[macroquad::main("Znak's Flight")]
@@ -109,6 +163,7 @@ async fn main() {
 
     let mut state = GameState::MainMenu;
     let mut current_game_mode = GameMode::Classic;
+    let mut touch_mode_enabled = false;
     let mut show_exit_popup = false;
     let mut credits_scroll_y = 0.0;
     let mut death_timer = 0.0;
@@ -136,6 +191,10 @@ async fn main() {
     loop {
         let delta = get_frame_time();
         let time = get_time();
+
+        if !touches().is_empty() {
+            touch_mode_enabled = true;
+        }
 
         clear_background(SKYBLUE);
 
@@ -227,14 +286,14 @@ async fn main() {
                 draw_text_ex(
                     title,
                     center_x - dim.width / 2.0,
-                    100.0,
+                    90.0,
                     TextParams { font: font.as_ref(), font_size: 35, color: DARKBLUE, ..Default::default() },
                 );
 
-                let btn_w = 260.0;
-                let btn_h = 50.0;
+                let btn_w = 280.0;
+                let btn_h = 48.0;
 
-                if draw_button("Classic Mode", center_x - btn_w / 2.0, 200.0, btn_w, btn_h, font.as_ref()) {
+                if draw_button("Classic Mode", center_x - btn_w / 2.0, 165.0, btn_w, btn_h, font.as_ref()) {
                     current_game_mode = GameMode::Classic;
                     if let Some(ref music) = ost_main { stop_sound(music); }
                     if let Some(ref music) = ost_game { play_sound(music, PlaySoundParams { looped: true, volume: 0.8 }); }
@@ -247,7 +306,7 @@ async fn main() {
                     state = GameState::Playing;
                 }
 
-                if draw_button("Swaped Rule", center_x - btn_w / 2.0, 270.0, btn_w, btn_h, font.as_ref()) {
+                if draw_button("Swaped Rule", center_x - btn_w / 2.0, 225.0, btn_w, btn_h, font.as_ref()) {
                     current_game_mode = GameMode::SwapedRule;
                     if let Some(ref music) = ost_main { stop_sound(music); }
                     if let Some(ref music) = ost_game { play_sound(music, PlaySoundParams { looped: true, volume: 0.8 }); }
@@ -260,7 +319,16 @@ async fn main() {
                     state = GameState::Playing;
                 }
 
-                if draw_button("Back", center_x - btn_w / 2.0, 360.0, btn_w, btn_h, font.as_ref()) {
+                let touch_label = if touch_mode_enabled {
+                    "Touch Mode: ON"
+                } else {
+                    "Touch Mode: OFF"
+                };
+                if draw_button(touch_label, center_x - btn_w / 2.0, 285.0, btn_w, btn_h, font.as_ref()) {
+                    touch_mode_enabled = !touch_mode_enabled;
+                }
+
+                if draw_button("Back", center_x - btn_w / 2.0, 355.0, btn_w, btn_h, font.as_ref()) {
                     state = GameState::MainMenu;
                 }
             }
@@ -283,7 +351,7 @@ async fn main() {
                 if credits_scroll_y > 0.0 { credits_scroll_y = 0.0; }
 
                 let start_y = 110.0 + credits_scroll_y;
-                let mouse_pos = mouse_position();
+                let pointers = active_pointer_positions();
 
                 for (i, line) in credits_lines.iter().enumerate() {
                     let line_y = start_y + (i as f32 * 32.0);
@@ -297,7 +365,7 @@ async fn main() {
 
                         if is_url {
                             let link_rect = Rect::new(line_x, line_y - 18.0, line_dim.width, 24.0);
-                            let hovered = link_rect.contains(vec2(mouse_pos.0, mouse_pos.1));
+                            let hovered = pointers.iter().any(|pt| link_rect.contains(*pt));
 
                             let draw_color = if hovered { GOLD } else { YELLOW };
                             draw_text_ex(
@@ -308,7 +376,7 @@ async fn main() {
                             );
                             draw_line(line_x, line_y + 3.0, line_x + line_dim.width, line_y + 3.0, 2.0, draw_color);
 
-                            if hovered && is_mouse_button_pressed(MouseButton::Left) {
+                            if is_pointer_just_pressed_in_rect(link_rect) {
                                 let _ = open::that(line);
                             }
                         } else {
@@ -328,7 +396,34 @@ async fn main() {
             }
 
             GameState::Playing => {
-                if is_key_pressed(KeyCode::Space) {
+                let touch_btn_w = 150.0;
+                let touch_btn_h = 70.0;
+                let touch_btn_rect = Rect::new(
+                    screen_width() - touch_btn_w - 24.0,
+                    screen_height() - touch_btn_h - 24.0,
+                    touch_btn_w,
+                    touch_btn_h,
+                );
+
+                let mut jump_triggered = is_key_pressed(KeyCode::Space);
+
+                if touch_mode_enabled {
+
+                    if is_pointer_just_pressed_in_rect(touch_btn_rect) {
+                        jump_triggered = true;
+                    } else if is_pointer_just_pressed() {
+                        let any_in_btn = active_pointer_positions()
+                            .iter()
+                            .any(|pt| touch_btn_rect.contains(*pt));
+                        if !any_in_btn {
+                            jump_triggered = true;
+                        }
+                    }
+                } else if is_pointer_just_pressed() {
+                    jump_triggered = true;
+                }
+
+                if jump_triggered {
                     velocity = jump_strength;
                     if let Some(ref sound) = sfx_jump { play_sound(sound, PlaySoundParams { looped: false, volume: 1.0 }); }
                 }
@@ -379,7 +474,6 @@ async fn main() {
                     let top_pipe_rect = Rect::new(pipe.x, 0.0, pipe.width, pipe.gap_y);
                     let bottom_pipe_rect = Rect::new(pipe.x, pipe.gap_y + pipe.gap_height, pipe.width, screen_height() - (pipe.gap_y + pipe.gap_height));
 
-                    // Only check overlaps if they haven't been hit/collapsed yet in SwapedRule mode
                     let overlaps_top = !pipe.top_hit && player_rect.overlaps(&top_pipe_rect);
                     let overlaps_bottom = !pipe.bottom_hit && player_rect.overlaps(&bottom_pipe_rect);
 
@@ -396,7 +490,6 @@ async fn main() {
                             if let Some(ref sound) = sfx_point { play_sound(sound, PlaySoundParams { looped: false, volume: 1.0 }); }
                         }
                     } else {
-                        // Swaped Rule Mode: touching the top OR the bottom castle gives 1 point (max 1 per pipe)
                         let mut already_scored = pipe.top_hit || pipe.bottom_hit;
 
                         if overlaps_top {
@@ -420,7 +513,6 @@ async fn main() {
                             if let Some(ref sound) = sfx_destroy { play_sound(sound, PlaySoundParams { looped: false, volume: 1.0 }); }
                         }
 
-                        // FIX: you only die if you touched NEITHER castle (&& instead of ||)
                         if !pipe.passed && pipe.x + pipe.width < player_x {
                             pipe.passed = true;
                             if !pipe.top_hit && !pipe.bottom_hit {
@@ -453,7 +545,6 @@ async fn main() {
                     velocity = -200.0;
                 }
 
-                // Render Castles independently
                 for pipe in pipes.iter() {
                     let top_draw_x = pipe.x + pipe.top_shake_offset;
                     if let Some(ref tex) = tex_castle_down {
@@ -479,6 +570,26 @@ async fn main() {
 
                 let score_str = format!("Score: {}", score);
                 draw_text_ex(&score_str, 20.0, 40.0, TextParams { font: font.as_ref(), font_size: 30, color: WHITE, ..Default::default() });
+
+                if touch_mode_enabled {
+                    let held = is_pointer_held_in_rect(touch_btn_rect);
+                    let pad_color = if held {
+                        Color::new(0.1, 0.4, 0.8, 0.75)
+                    } else {
+                        Color::new(0.1, 0.25, 0.6, 0.5)
+                    };
+                    draw_rectangle(touch_btn_rect.x, touch_btn_rect.y, touch_btn_rect.w, touch_btn_rect.h, pad_color);
+                    draw_rectangle_lines(touch_btn_rect.x, touch_btn_rect.y, touch_btn_rect.w, touch_btn_rect.h, 3.0, WHITE);
+
+                    let label = "FLAP";
+                    let dim = measure_text(label, font.as_ref(), 24, 1.0);
+                    draw_text_ex(
+                        label,
+                        touch_btn_rect.x + (touch_btn_rect.w - dim.width) / 2.0,
+                        touch_btn_rect.y + (touch_btn_rect.h + dim.height) / 2.0,
+                        TextParams { font: font.as_ref(), font_size: 24, color: WHITE, ..Default::default() },
+                    );
+                }
             }
 
             GameState::Dying => {
@@ -520,14 +631,28 @@ async fn main() {
             }
 
             GameState::GameOver => {
-                draw_text_ex("GAME OVER", screen_width() / 2.0 - 110.0, screen_height() / 3.0, TextParams { font: font.as_ref(), font_size: 50, color: RED, ..Default::default() });
+                let center_x = screen_width() / 2.0;
+                draw_text_ex("GAME OVER", center_x - 110.0, screen_height() / 3.0, TextParams { font: font.as_ref(), font_size: 50, color: RED, ..Default::default() });
 
                 let final_score_str = format!("Score: {}  |  Best: {}", score, high_score);
-                draw_text_ex(&final_score_str, screen_width() / 2.0 - 130.0, screen_height() / 2.0, TextParams { font: font.as_ref(), font_size: 30, color: WHITE, ..Default::default() });
+                draw_text_ex(&final_score_str, center_x - 130.0, screen_height() / 2.0, TextParams { font: font.as_ref(), font_size: 30, color: WHITE, ..Default::default() });
 
-                draw_text_ex("Press SPACE to return to Menu", screen_width() / 2.0 - 160.0, screen_height() / 2.0 + 60.0, TextParams { font: font.as_ref(), font_size: 25, color: LIGHTGRAY, ..Default::default() });
+                let hint = if touch_mode_enabled {
+                    "Tap or press SPACE to return to Menu"
+                } else {
+                    "Press SPACE or click to return to Menu"
+                };
+                let hint_dim = measure_text(hint, font.as_ref(), 24, 1.0);
+                draw_text_ex(
+                    hint,
+                    center_x - hint_dim.width / 2.0,
+                    screen_height() / 2.0 + 60.0,
+                    TextParams { font: font.as_ref(), font_size: 24, color: LIGHTGRAY, ..Default::default() },
+                );
 
-                if is_key_pressed(KeyCode::Space) {
+                if draw_button("Main Menu", center_x - 110.0, screen_height() / 2.0 + 100.0, 220.0, 45.0, font.as_ref())
+                    || is_key_pressed(KeyCode::Space)
+                {
                     if let Some(ref music) = ost_main { play_sound(music, PlaySoundParams { looped: true, volume: 0.8 }); }
                     state = GameState::MainMenu;
                 }
